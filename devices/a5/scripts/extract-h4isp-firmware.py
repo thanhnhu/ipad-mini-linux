@@ -53,6 +53,8 @@ _spec.loader.exec_module(rx)
 BOARDS = {
     "k93": ("058-24482-024.dmg",
             "d33bfc10cc397ae008d2e56685acb172b74f0eccbe652ecd52e234ab12705980b6483b60"),
+    "p107": ("058-23932-023.dmg",
+             "0050f28d78a0d0414a7c4ba6bb6a5a42dc5ad0031233db4d54dc379763974827ed2c094a"),
     "p105": ("058-24036-023.dmg",
              "21862ddcc49a861ffda17f7c6eca65355d2d1e762026cca60aabc726cd48b9e4cff214ff"),
 }
@@ -81,6 +83,9 @@ SETFILES = {
                  "051118bc7c76992c6d6805afce44378ec6877d87"),
     },
 }
+
+# the iPad2,7 carries the same camera modules (its ADT has the same sensors)
+SETFILES["p107"] = SETFILES["p105"]
 
 
 def fail(msg):

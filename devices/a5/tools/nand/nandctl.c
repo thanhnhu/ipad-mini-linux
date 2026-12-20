@@ -22,7 +22,8 @@
  *                                   0x0a, iBEC's transitionWorldToDDR), FMC to DDR
  *   nandctl dump BUS CE CAU BLK N F N blocks x 256 pages from CAU/BLK on, raw,
  *                                   into F ("-" = stdout); a status byte per page
- *                                   into F.st
+ *                                   into F.st (/tmp/dump.st for stdout)
+ *   nandctl dumpslc BUS CE CAU BLK N F   the same in SLC rows, 128 pages a block
  *
  * ROW = page | block << 8 | cau << 19 (| slc << 23), 3 address bytes.  CE is
  * the chip select on that bus; on p105 only CE0 has a chip.  Every command
@@ -241,7 +242,9 @@ int main(int argc, char **argv)
         fclose(f);
         return r ? 1 : 0;
     }
-    if (argc >= 8 && !strcmp(argv[1], "dump")) {
+    if (argc >= 8 && (!strcmp(argv[1], "dump") || !strcmp(argv[1], "dumpslc"))) {
+        int slc = argv[1][4] != 0;
+        uint32_t pages = slc ? 128 : 256;
         int bus = atoi(argv[2]) & 1, ce = atoi(argv[3]);
         if (!ppn_ce_ok(ce))
             return 1;
@@ -249,7 +252,7 @@ int main(int argc, char **argv)
         uint32_t n = strtoul(argv[6], NULL, 0);
         static uint8_t buf[PAGE_RAW] __attribute__((aligned(4))), sts[256];
         char stname[256];
-        if (cau > 1 || blk + n > 1064 || !ppn_claim(bus))
+        if (cau > 3 || blk + n > 1064 || !ppn_claim(bus))
             return 1;
         int out = strcmp(argv[7], "-") ? open(argv[7], O_WRONLY | O_CREAT | O_TRUNC, 0644) : 1;
         snprintf(stname, sizeof(stname), "%s.st", strcmp(argv[7], "-") ? argv[7] : "/tmp/dump");
@@ -261,9 +264,9 @@ int main(int argc, char **argv)
         uint64_t t0 = now_us();
         for (uint32_t b = blk; b < blk + n; b++) {
             int bad = 0;
-            for (uint32_t pg = 0; pg < 256; pg++) {
+            for (uint32_t pg = 0; pg < pages; pg++) {
                 uint8_t st = 0;
-                if (ppn_read_page(bus, ce, pg | b << 8 | cau << 19, buf, PAGE_RAW, &st)) {
+                if (ppn_read_page(bus, ce, pg | b << 8 | cau << 19 | (uint32_t)slc << 23, buf, PAGE_RAW, &st)) {
                     memset(buf, 0, PAGE_RAW);
                     st = 0;
                 }
@@ -274,13 +277,13 @@ int main(int argc, char **argv)
                     return 1;
                 }
             }
-            if (write(stf, sts, 256) != 256) {
+            if (write(stf, sts, pages) != (ssize_t)pages) {
                 perror("write");
                 return 1;
             }
             fprintf(stderr, "FMI%d CE%d CAU%u block %4u: %3d pages not 0x40, %.1f MB/s\n",
                     bus, ce, cau, b, bad,
-                    (b - blk + 1) * 256.0 * PAGE_RAW / (now_us() - t0 + 1));
+                    (b - blk + 1) * (double)pages * PAGE_RAW / (now_us() - t0 + 1));
         }
         close(stf);
         if (out != 1)
@@ -290,6 +293,6 @@ int main(int argc, char **argv)
     fprintf(stderr, "usage: nandctl regs | readid BUS CE [ADDR] | reset BUS CE |\n"
                     "               getfeat BUS CE FEAT LEN | params BUS CE | ppninfo |\n"
                     "               page BUS CE ROW FILE [LEN] | bootpage BUS CE ROW [FILE] |\n"
-                    "               dump BUS CE CAU BLOCK NBLOCKS FILE | recover BUS | sdr BUS | ddr BUS\n");
+                    "               dump|dumpslc BUS CE CAU BLOCK NBLOCKS FILE | recover BUS | sdr BUS | ddr BUS\n");
     return 1;
 }

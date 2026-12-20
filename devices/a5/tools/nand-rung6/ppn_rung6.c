@@ -66,6 +66,18 @@ static int __init r6_init(void)
 		result = -ENODEV;
 		return 0;
 	}
+	{
+		struct apple_ppn_geo geo;
+
+		apple_ppn_geometry(ppn, &geo);
+		if (sftl_geo_select(geo.blocks, geo.mlc_pages, geo.slc_pages, geo.caus * 2)) {
+			pr_err("rung6: no FTL profile for %u x %u\n", geo.blocks, geo.mlc_pages);
+			result = -ENODEV;
+			apple_ppn_put(ppn);
+			return 0;
+		}
+		pr_info("rung6: package profile %s\n", sftl_geo.name);
+	}
 	a.hw = ppn;
 	for (i = 0; i < nwatch; i++)
 		a.watch_sb[i] = watch[i];

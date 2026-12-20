@@ -32,12 +32,18 @@ static u32 sec_lbas(u32 bytes)
  * of 48 LBAs (sections 4, 4, 8, 12, 4, then a 16-LBA tree), signature word
  * 12 = 18; 4000 random LBAs of its tree land on pages naming them.
  */
-int sftl_geo_select(u32 blocks, u32 mlc_pages, u32 slc_pages)
+int sftl_geo_select(u32 blocks, u32 mlc_pages, u32 slc_pages, u32 banks)
 {
 	struct sftl_geo *g = &sftl_geo;
 
 	memset(g, 0, sizeof(*g));
-	if (blocks == 1064 && mlc_pages == 256 && slc_pages == 128) {
+	if (banks != 4 && banks != 8)
+		return -ENODEV;
+	g->banks = banks;
+	g->vfl_n = 2;
+	g->unmapped = banks == 8 ? 0xffffffu : 0x7fffffu;
+	g->total_lbas = 3906266u;
+	if (blocks == 1064 && mlc_pages == 256 && slc_pages == 128 && banks == 4) {
 		g->name = "040472P_HYNIX_B_ 1064x256";
 		g->num_sb = 1055;
 		g->vfl_a = 1062;
@@ -50,7 +56,24 @@ int sftl_geo_select(u32 blocks, u32 mlc_pages, u32 slc_pages)
 		g->tree_min = 16;
 		g->tree_pad = 32;
 		g->sig_word12 = 16;
-	} else if (blocks == 1056 && mlc_pages == 256 && slc_pages == 128) {
+	} else if (blocks == 1056 && mlc_pages == 256 && slc_pages == 128 && banks == 8) {
+		/*
+		 * 040471P_SNDSK_19 with 4 CAUs per package (a 32 GB iPad2,7, read off
+		 * iOS 8.4.1's own media with nandctl, 2026-12-20): 8 banks, the VFL log
+		 * in SLC block 1055 alone (block 1054 holds boot and special blocks),
+		 * eight bank tables, header: 1052 SBs, 7812500 LBAs.  Context layout
+		 * assumed as on the 16 GB unit below.  Read-only.
+		 */
+		g->name = "040471P_SNDSK_19 1056x256 x8 banks";
+		g->num_sb = 1052;
+		g->vfl_a = 1055;
+		g->vfl_b = 1055;
+		g->vfl_n = 1;
+		g->tree_min = 16;
+		g->tree_pad = 16;
+		g->sig_word12 = 16;
+		g->total_lbas = 7812516u;
+	} else if (blocks == 1056 && mlc_pages == 256 && slc_pages == 128 && banks == 4) {
 		/*
 		 * 040471P_SNDSK_19, read off iOS 8.4.1's own media (#58,
 		 * 2026-11-27, a targeted read-only capture, not a full dump):
@@ -65,7 +88,7 @@ int sftl_geo_select(u32 blocks, u32 mlc_pages, u32 slc_pages)
 		g->tree_min = 16;
 		g->tree_pad = 16;
 		g->sig_word12 = 16;
-	} else if (blocks == 2088 && mlc_pages == 128 && slc_pages == 64) {
+	} else if (blocks == 2088 && mlc_pages == 128 && slc_pages == 64 && banks == 4) {
 		g->name = "030800P 2088x128";
 		g->num_sb = 2079;
 		g->vfl_a = 2086;
@@ -80,7 +103,6 @@ int sftl_geo_select(u32 blocks, u32 mlc_pages, u32 slc_pages)
 	g->mlc_pages = mlc_pages;
 	g->slc_pages = slc_pages;
 	g->lbas_per_sb = SFTL_BANKS * mlc_pages * SFTL_LBAS_PER_PAGE;
-	g->total_lbas = 3906266u;
 	if (g->blocks > SFTL_MAX_BLOCKS || g->mlc_pages > SFTL_MAX_PAGES)
 		return -EINVAL;
 	return sftl_geo_set_num_sb(g->num_sb);
@@ -203,7 +225,7 @@ static int vfl_scan_log(struct sftl *fs, u32 bank, struct vfl_entry *log,
 
 	*max_hdr = 0;
 	*pages_b = 0;
-	for (blk = 0; blk < 2; blk++) {
+	for (blk = 0; blk < sftl_geo.vfl_n; blk++) {
 		u32 block = blk ? VFL_BLOCK_B : VFL_BLOCK_A;
 
 		for (k = 0; k < SFTL_SLC_PAGES; k++) {
@@ -241,7 +263,7 @@ static int vfl_scan_log(struct sftl *fs, u32 bank, struct vfl_entry *log,
 static int vfl_read_tables(struct sftl *fs, u32 bank, struct vfl_entry *log,
 			   u32 hdr_pos, u32 *num_sb)
 {
-	u32 positions[SFTL_BANKS];
+	u32 positions[SFTL_MAX_BANKS];
 	u32 n;
 	u8 st;
 	int ret;
@@ -288,7 +310,7 @@ int sftl_load_vfl(struct sftl *fs)
 {
 	struct vfl_entry *log;
 	u32 bank, n, sb, num_sb = 0;
-	int ret = -ENOENT;
+	int ret = -ENOENT, err = -ENOENT;
 
 	log = sftl_alloc(VFL_MAX_LOG * sizeof(*log));
 	if (!log)
@@ -298,18 +320,21 @@ int sftl_load_vfl(struct sftl *fs)
 
 		memset(log, 0, VFL_MAX_LOG * sizeof(*log));
 		ret = vfl_scan_log(fs, bank, log, &hdr, &pages_b);
-		if (ret)
+		if (!ret)
+			ret = vfl_read_tables(fs, bank, log, hdr, &num_sb);
+		if (ret) {
+			/* a bank without a VFL log must not hide why another failed */
+			if (ret != -ENOENT)
+				err = ret;
 			continue;
-		ret = vfl_read_tables(fs, bank, log, hdr, &num_sb);
-		if (ret)
-			continue;
+		}
 		fs->vfl_block = pages_b ? VFL_BLOCK_B : VFL_BLOCK_A;
 		fs->vfl_log_pages = pages_b;
 		break;
 	}
 	sftl_free(log);
 	if (ret)
-		return ret;
+		return err != -ENOENT ? err : ret;
 	if (num_sb != SFTL_NUM_SB) {
 		sftl_info("VFL header: %u superblocks (the profile's unit had %u)",
 			  num_sb, SFTL_NUM_SB);
@@ -394,9 +419,15 @@ static int tree_ingest(struct sftl *fs, const u8 *lba_img, u32 *cursor,
 			break;
 		if (span == 0 || *cursor + span > fs->total_lbas)
 			return -EIO;
+		/*
+		 * An unmapped run: 0x7fffff on 4 banks; the 8-bank unit's VBA space
+		 * is larger than 2^23, and iOS marks its unmapped runs 0xffffff.
+		 * Any run starting past the last superblock is unmapped.
+		 */
 		for (j = 0; j < span; j++) {
 			int ret = sftl_map_set(&fs->map, *cursor + j,
-					       vba == SFTL_UNMAPPED ?
+					       (vba == SFTL_UNMAPPED ||
+						vba >= SFTL_NUM_SB * SFTL_LBAS_PER_SB) ?
 					       SFTL_UNMAPPED : vba + j);
 			if (ret)
 				return ret;
@@ -614,8 +645,8 @@ bool sftl_sb_closed(struct sftl *fs, u32 sb, u8 *last_meta)
 	return true;
 }
 
-/* Read a BTOC image of nb LBAs into img (at most 2 pages). */
-int sftl_read_btoc(struct sftl *fs, u32 sb, u32 *nb, u8 *img)
+/* Read a BTOC image of nb LBAs into img (room for max_nb). */
+int sftl_read_btoc(struct sftl *fs, u32 sb, u32 *nb, u8 *img, u32 max_nb)
 {
 	u8 meta[SFTL_META_LBA];
 	u32 cap = sftl_capacity(fs, sb);
@@ -624,8 +655,11 @@ int sftl_read_btoc(struct sftl *fs, u32 sb, u32 *nb, u8 *img)
 	if (!sftl_sb_closed(fs, sb, meta))
 		return -ENOENT;
 	*nb = sftl_get16(meta + 12);
-	if (*nb != 4 && *nb != 8)
+	/* 4 or 8 LBAs on 4 banks; the 8-bank superblock (8192 VBAs) may need more */
+	if (!*nb || *nb % SFTL_LBAS_PER_PAGE || *nb > max_nb) {
+		sftl_warn("sb %u: BTOC of %u LBAs (room for %u)", sb, *nb, max_nb);
 		return -EIO;
+	}
 	for (i = 0; i < *nb; i += SFTL_LBAS_PER_PAGE) {
 		u32 bank, page, slot;
 		u8 st;
@@ -763,10 +797,10 @@ static int replay_sb_btoc(struct sftl *fs, struct replay_state *rs, u32 sb,
 	u64 first = fs->probe[sb].first_weave;
 	int ret;
 
-	btoc = sftl_alloc(2 * SFTL_PAGE_SIZE);
+	btoc = sftl_alloc(SFTL_MAX_BTOC_PAGES * SFTL_PAGE_SIZE);
 	if (!btoc)
 		return -ENOMEM;
-	ret = sftl_read_btoc(fs, sb, &nb, btoc);
+	ret = sftl_read_btoc(fs, sb, &nb, btoc, SFTL_MAX_BTOC_PAGES * SFTL_LBAS_PER_PAGE);
 	if (ret)
 		goto out;
 	{
@@ -1005,6 +1039,7 @@ int sftl_read_page_cached(struct sftl *fs, u32 bank, u32 block, u32 page,
 			return ret;
 		if (!status_ok(st)) {
 			fs->cache_valid = false;
+			sftl_warn("read bank %u block %u page %u: status %#x", bank, block, page, st);
 			return -EIO;
 		}
 		fs->cache_valid = true;
@@ -1025,8 +1060,12 @@ int sftl_read_vba(struct sftl *fs, u32 vba, u8 *data, u8 *meta16)
 	u32 bank, page, slot;
 	int ret;
 
-	if (!sftl_locate(fs, vba, &bank, &page, &slot))
+	if (!sftl_locate(fs, vba, &bank, &page, &slot)) {
+		sftl_warn("vba %#x: sb %u offset %u is outside its capacity (width %u)", vba,
+			  sftl_sb_of(vba), vba % SFTL_LBAS_PER_SB,
+			  sftl_sb_of(vba) < SFTL_NUM_SB ? fs->shape[sftl_sb_of(vba)].width : 0u);
 		return -EIO;
+	}
 	ret = sftl_read_page_cached(fs, bank, sftl_sb_of(vba), page, NULL, NULL);
 	if (ret)
 		return ret;

@@ -71,7 +71,7 @@ ios_connect() {
             read -r -s -p "    iOS root password [Enter = alpine]: " pw || pw=
             echo
         fi
-        if CASCADIA_IOS_PW="${pw:-alpine}" SSH_ASKPASS="$WORK/askpass" SSH_ASKPASS_REQUIRE=force \
+        if CASCADIA_IOS_PW="${pw:-${IOS_PW:-alpine}}" SSH_ASKPASS="$WORK/askpass" SSH_ASKPASS_REQUIRE=force \
                 ios true </dev/null 2>"$WORK/ssh.err"; then
             IOS_EXTRA=(); return 0
         fi

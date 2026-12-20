@@ -1,0 +1,11 @@
+#!/bin/sh
+# volume-osd -- show the volume buttons on screen: p105-keys sets the mixer and
+# logs "volume up: step N of 16"; turn those lines into a notification (mako).
+# Needs: apk add mako libnotify.  Started from /etc/xdg/labwc/autostart.
+pidof mako >/dev/null || mako --anchor=top-center --font="sans 14" &
+tail -n 0 -F /tmp/p105-keys.log 2>/dev/null |
+    awk '/^volume .*: step / { for (i = 1; i < NF; i++) if ($i == "step") { printf "%d\n", $(i+1) * 100 / $(i+3); fflush() } }' |
+    while read -r pct; do
+        notify-send -t 1500 -h string:x-canonical-private-synchronous:volume \
+            -h "int:value:$pct" "Volume" "$pct%"
+    done

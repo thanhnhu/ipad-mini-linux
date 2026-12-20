@@ -58,20 +58,36 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PLAT="${PLAT:-p105}"   # p105 (iPad2,5) or p107 (iPad2,7)
 IPSW="${IPSW:-$ROOT/ipad25.ipsw}"
 OUT="$ROOT/build/firmware"
 
 # Public firmware keys for iPad2,5 / 12H321.  These are not secret: they are
 # published in the community key database and are useless without the device.
-IBSS_IV="b21abc8689b0dea8f6e613f9f970e241"
-IBSS_KEY="b9ed63e4a31f5d9d4d7dddc527e65fd31d1ea48c70204e6b44551c1e6dfc52b5"
-IBEC_IV="8460cab6348e74ba7134ba0f9462b632"
-IBEC_KEY="485ddb5f7e70cecfc25c036f812641b9e55bd97783de1488306e3a80abf6950b"
-DTRE_IV="c9c12cfe3a16823f1d678775c7aedc88"
-DTRE_KEY="050f2457801615132e7455b622c8c8dfb65f09d4ff1eb86b5c0a1160678117c2"
-ROOTFS_DMG="058-24036-023.dmg"
-ROOTFS_KEY="21862ddcc49a861ffda17f7c6eca65355d2d1e762026cca60aabc726cd48b9e4cff214ff"
-MTPROPS=/usr/share/firmware/multitouch/P105.mtprops
+case "$PLAT" in
+  p105)
+  IBSS_IV="b21abc8689b0dea8f6e613f9f970e241"
+  IBSS_KEY="b9ed63e4a31f5d9d4d7dddc527e65fd31d1ea48c70204e6b44551c1e6dfc52b5"
+  IBEC_IV="8460cab6348e74ba7134ba0f9462b632"
+  IBEC_KEY="485ddb5f7e70cecfc25c036f812641b9e55bd97783de1488306e3a80abf6950b"
+  DTRE_IV="c9c12cfe3a16823f1d678775c7aedc88"
+  DTRE_KEY="050f2457801615132e7455b622c8c8dfb65f09d4ff1eb86b5c0a1160678117c2"
+  ROOTFS_DMG="058-24036-023.dmg"
+  ROOTFS_KEY="21862ddcc49a861ffda17f7c6eca65355d2d1e762026cca60aabc726cd48b9e4cff214ff"
+  ;;
+  p107)  # iPad2,7 / 12H321, from api.ipsw.me/v4/keys/ipsw/iPad2,7/12H321
+    IBSS_IV="fa39c596b6569e572d90f0820e4e4357"
+    IBSS_KEY="34b359fcc729a0f0d2853e786a78b245ed36a9212c8296aaab95dc0401cf07de"
+    IBEC_IV="6569eed96df512cc8e8807a50fe79270"
+    IBEC_KEY="23c2d76e12dbef7c2a107d8733b96dc79cbbb353bf649cdc7fea63c91904f623"
+    DTRE_IV="ade3c16e5919c6a820d631c95da3fae2"
+    DTRE_KEY="7faab4991cefdea2b460305e45c1557d4dddd072ddf492a8f756e5ece156f238"
+    ROOTFS_DMG="058-23932-023.dmg"
+    ROOTFS_KEY="0050f28d78a0d0414a7c4ba6bb6a5a42dc5ad0031233db4d54dc379763974827ed2c094a"
+  ;;
+  *) fail "unknown PLAT=$PLAT" ;;
+esac
+MTPROPS=/usr/share/firmware/multitouch/${PLAT^^}.mtprops   # P105.mtprops / P107.mtprops
 WIFI_FW=/usr/share/firmware/wifi/4334b1/borg.trx
 # The NVRAM goes with the firmware, per module.  The chip names itself
 # "s=B3 M=HEIN m=2.6 V=t" (4334B3, TDK), and the iOS 8.4.1 Wi-Fi driver's own
@@ -130,10 +146,10 @@ mkdir -p "$OUT"
 build_one() {
     local name="$1" iv="$2" key="$3"
     echo "==> $name: extract, decrypt, patch"
-    unzip -o -j "$IPSW" "Firmware/dfu/${name}.p105.RELEASE.dfu" -d "$OUT" >/dev/null \
-        || fail "$name not found in $IPSW -- is this an iPad2,5 8.4.1 IPSW?"
+    unzip -o -j "$IPSW" "Firmware/dfu/${name}.${PLAT}.RELEASE.dfu" -d "$OUT" >/dev/null \
+        || fail "$name not found in $IPSW -- is this an ${PLAT} 8.4.1 IPSW?"
     python3 "$ROOT/scripts/img3decrypt.py" \
-        "$OUT/${name}.p105.RELEASE.dfu" "$OUT/${name}.dec" "$iv" "$key"
+        "$OUT/${name}.${PLAT}.RELEASE.dfu" "$OUT/${name}.dec" "$iv" "$key"
     "$PATCHER" "$OUT/${name}.dec" "$OUT/${name}.patched" -b "$BOOTARGS" >/dev/null
 }
 
@@ -146,22 +162,26 @@ python3 "$ROOT/scripts/verify-ibss-clean.py" "$OUT/iBSS.patched"
 build_one iBEC "$IBEC_IV" "$IBEC_KEY"
 echo "==> iBEC: auto-go hook"
 python3 "$ROOT/scripts/patch-ibec-autogo.py" "$OUT/iBEC.patched" "$OUT/iBEC.autogo"
-echo "==> iBEC: the PC-less image (boots from the NAND, docs/research/p105-pcless-boot.md)"
-python3 "$ROOT/scripts/patch-ibec-upgrade.py" "$OUT/iBEC.patched" "$OUT/iBEC.upgrade"
-# --stay: a boot that fails returns to iBEC's Recovery instead of rebooting --
-# what the app has started so far (./cascadia a5 install, disk=nand)
-python3 "$ROOT/scripts/patch-ibec-upgrade.py" --stay "$OUT/iBEC.patched" "$OUT/iBEC.upgrade.stay"
+if [ "$PLAT" = p105 ] || [ "$PLAT" = p107 ]; then
+  echo "==> iBEC: the PC-less image (boots from the NAND, docs/research/p105-pcless-boot.md)"
+  python3 "$ROOT/scripts/patch-ibec-upgrade.py" "$OUT/iBEC.patched" "$OUT/iBEC.upgrade"
+  # --stay: a boot that fails returns to iBEC's Recovery instead of rebooting --
+  # what the app has started so far (./cascadia a5 install, disk=nand)
+  python3 "$ROOT/scripts/patch-ibec-upgrade.py" --stay "$OUT/iBEC.patched" "$OUT/iBEC.upgrade.stay"
+else
+  echo "==> iBEC: PC-less / NAND images skipped for $PLAT (patch-ibec-upgrade.py knows only p105 and k93)"
+fi
 echo "==> DeviceTree: plaintext, iBEC cannot open a KBAG after kloader"
-unzip -o -j "$IPSW" "Firmware/all_flash/all_flash.p105ap.production/DeviceTree.p105ap.img3" -d "$OUT" >/dev/null \
+unzip -o -j "$IPSW" "Firmware/all_flash/all_flash.${PLAT}ap.production/DeviceTree.${PLAT}ap.img3" -d "$OUT" >/dev/null \
     || fail "DeviceTree not found in $IPSW"
-python3 "$ROOT/scripts/img3decrypt.py" "$OUT/DeviceTree.p105ap.img3" "$OUT/DeviceTree.dec" "$DTRE_IV" "$DTRE_KEY"
+python3 "$ROOT/scripts/img3decrypt.py" "$OUT/DeviceTree.${PLAT}ap.img3" "$OUT/DeviceTree.dec" "$DTRE_IV" "$DTRE_KEY"
 echo "==> iBEC: repack as img3 (encrypted -- the checkm8 route)"
 python3 "$ROOT/scripts/img3encrypt.py" \
-    "$OUT/iBEC.p105.RELEASE.dfu" "$OUT/iBEC.autogo" \
+    "$OUT/iBEC.${PLAT}.RELEASE.dfu" "$OUT/iBEC.autogo" \
     "$OUT/iBEC.patched.autogo.dfu" "$IBEC_IV" "$IBEC_KEY"
 echo "==> iBEC: repack as img3 (plaintext -- the kDFU route)"
 python3 "$ROOT/scripts/img3pack.py" \
-    "$OUT/iBEC.p105.RELEASE.dfu" "$OUT/iBEC.autogo" \
+    "$OUT/iBEC.${PLAT}.RELEASE.dfu" "$OUT/iBEC.autogo" \
     "$OUT/iBEC.patched.autogo.plain.dfu"
 
 echo "==> touch, Wi-Fi and Bluetooth firmware out of the root filesystem"
@@ -179,12 +199,12 @@ if [ "$BT_MODULE" = "Borg TDK" ]; then
 fi
 
 echo "==> GPU microkernel out of the kernelcache"
-python3 "$ROOT/scripts/extract-sgx-firmware.py" "$IPSW" "$OUT/sgx543.fw" \
+python3 "$ROOT/scripts/extract-sgx-firmware.py" --board "$PLAT" "$IPSW" "$OUT/sgx543.fw" \
     "$OUT/kernelcache.12H321.macho"
 
 echo "==> camera ISP firmware and set-files out of the root filesystem"
 mkdir -p "$OUT/apple"
-python3 "$ROOT/scripts/extract-h4isp-firmware.py" --board p105 "$IPSW" "$OUT/apple"
+python3 "$ROOT/scripts/extract-h4isp-firmware.py" --board "$PLAT" "$IPSW" "$OUT/apple"
 
 # The 3D pass's event PDS program: a template in iOS's GL driver
 # (IMGSGX543GLDriver, in the dyld shared cache), 0xa8 bytes the 2D pack
@@ -197,7 +217,14 @@ echo "a1b855d41993968b40005e886f7ac11c8c3abb42aa0987e005eec4e6cb2a2285  $OUT/gl-
 
 echo
 rc=0
-for pair in "iBSS.patched:$KNOWN_IBSS_MD5" "iBEC.autogo:$KNOWN_IBEC_PLAIN_MD5" "P105.mtprops:$KNOWN_MTPROPS_MD5"; do
+if [ "$PLAT" != p105 ]; then
+    echo "    $PLAT has no reference hashes yet; the outputs are:"
+    for f in iBSS.patched iBEC.autogo P105.mtprops; do echo "      $(md5of "$OUT/$f")  $f"; done
+    pairs=""
+else
+    pairs="iBSS.patched:$KNOWN_IBSS_MD5 iBEC.autogo:$KNOWN_IBEC_PLAIN_MD5 P105.mtprops:$KNOWN_MTPROPS_MD5"
+fi
+for pair in $pairs; do # "iBSS.patched:$KNOWN_IBSS_MD5" "iBEC.autogo:$KNOWN_IBEC_PLAIN_MD5" "P105.mtprops:$KNOWN_MTPROPS_MD5"; do
     f=${pair%%:*}; want=${pair##*:}; got=$(md5of "$OUT/$f")
     if [ "$got" = "$want" ]; then
         echo "    ok: $f reproduces the reference byte for byte"

@@ -4,7 +4,8 @@
 #include "sftl_port.h"
 
 #define LWVM_MAGIC_0	0xcf88906au
-#define CHUNK_LBAS	4096u
+/* A chunk is one superblock: 4096 LBAs (16 MiB) on 4 banks, 8192 (32 MiB) on 8. */
+#define CHUNK_LBAS	(SFTL_LBAS_PER_SB)
 #define CHUNK_BYTES	(CHUNK_LBAS * 4096ull)
 #define ENTRY_OFF	0x200
 #define MAP_OFF		0x800
@@ -129,7 +130,7 @@ int sftl_lwvm_load(struct sftl *fs, struct sftl_lwvm *out)
 	b = a + SFTL_LBA_SIZE;
 	ret = sftl_read_lba(fs, 0, a, NULL);
 	if (!ret)
-		ret = sftl_read_lba(fs, 4095, b, NULL);
+		ret = sftl_read_lba(fs, CHUNK_LBAS - 1, b, NULL);
 	if (!ret)
 		ret = sftl_lwvm_parse(a, b, out);
 	sftl_free(a);

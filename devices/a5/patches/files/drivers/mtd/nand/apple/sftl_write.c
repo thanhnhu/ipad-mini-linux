@@ -145,7 +145,7 @@ static int open_frontier(struct sftl *fs)
 
 static u32 nb_for_entries(u32 entries)
 {
-	return entries + 1 <= SFTL_PAGE_SIZE / 16 ? 4 : 8;
+	return 4 * (entries / (SFTL_PAGE_SIZE / 16) + 1);
 }
 
 /* Would a page with up to 4 more entries still fit? */
@@ -153,7 +153,7 @@ static bool frontier_has_room(const struct sftl_frontier *fr)
 {
 	u32 ents = fr->nent + SFTL_LBAS_PER_PAGE;
 
-	if (ents + 1 > 2 * SFTL_PAGE_SIZE / 16)
+	if (ents + 1 > SFTL_WR_BTOC_PAGES * SFTL_PAGE_SIZE / 16)
 		return false;
 	return fr->next + SFTL_LBAS_PER_PAGE <= fr->capacity - nb_for_entries(ents);
 }
@@ -272,8 +272,8 @@ static int frontier_close(struct sftl *fs)
 {
 	struct sftl_writer *w = fs->wr;
 	struct sftl_frontier *fr = &w->fr;
-	struct sftl_prog prog[2];
-	u8 metas[2 * SFTL_META_PAGE];
+	struct sftl_prog prog[SFTL_MAX_BTOC_PAGES];
+	u8 metas[SFTL_MAX_BTOC_PAGES * SFTL_META_PAGE];
 	u32 nb, i, np, sb = fr->sb;
 	int ret;
 
@@ -309,10 +309,13 @@ static int frontier_close(struct sftl *fs)
 	if (ret)
 		return ret;
 	sb = fr->sb;		/* a failure in the PAD fill moves to another SB */
-	/* The BTOC follows the data directly: 4 VBAs when that is all that is left. */
+	/*
+	 * The BTOC follows the data directly: it takes all that is left, which is
+	 * a page more than its entries need when the last PAD page was held back.
+	 */
 	nb = nb_for_entries(fr->nent);
-	if (nb == 4 && fr->next + 8 <= fr->capacity)
-		nb = 8;
+	if (fr->next + nb + 4 <= fr->capacity)
+		nb += 4;
 	sftl_btoc_build(w->entries, fr->nent, w->btoc_img, &nb, nb);
 	np = nb / SFTL_LBAS_PER_PAGE;
 	memset(metas, 0, sizeof(metas));
@@ -1089,9 +1092,9 @@ int sftl_writer_start(struct sftl *fs, unsigned int verify_every)
 	w->meta_pool = sftl_alloc(SFTL_BATCH_PAGES * SFTL_META_PAGE);
 	w->pend_lba = sftl_alloc(SFTL_BATCH_PAGES * SFTL_LBAS_PER_PAGE * sizeof(u32));
 	w->pend_vba = sftl_alloc(SFTL_BATCH_PAGES * SFTL_LBAS_PER_PAGE * sizeof(u32));
-	w->entries = sftl_alloc(2 * SFTL_PAGE_SIZE / 16 * sizeof(*w->entries));
+	w->entries = sftl_alloc(SFTL_MAX_BTOC_PAGES * SFTL_PAGE_SIZE / 16 * sizeof(*w->entries));
 	w->check_data = sftl_alloc(SFTL_PAGE_SIZE);
-	w->btoc_img = sftl_alloc(2 * SFTL_PAGE_SIZE);
+	w->btoc_img = sftl_alloc(SFTL_MAX_BTOC_PAGES * SFTL_PAGE_SIZE);
 	w->ctx_pages = sftl_alloc(SFTL_CTX_MAX_PAGES * (SFTL_PAGE_SIZE + SFTL_META_PAGE));
 	w->ctx_prog = sftl_alloc(SFTL_CTX_MAX_PAGES * sizeof(*w->ctx_prog));
 	w->gc_list = sftl_alloc(SFTL_MAX_VICTIMS * SFTL_LBAS_PER_SB * sizeof(u32));
@@ -1139,7 +1142,8 @@ int sftl_writer_start(struct sftl *fs, unsigned int verify_every)
 
 				r->type = SFTL_SB_CLOSED;
 				r->btoc_flags = last[1];
-				ret = sftl_read_btoc(fs, sb, &nb, w->btoc_img);
+				ret = sftl_read_btoc(fs, sb, &nb, w->btoc_img,
+					     SFTL_MAX_BTOC_PAGES * SFTL_LBAS_PER_PAGE);
 				if (ret)
 					goto fail;
 				for (ents = 0; ents < nb * SFTL_LBA_SIZE / 16; ents++)

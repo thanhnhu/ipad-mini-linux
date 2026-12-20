@@ -58,13 +58,17 @@ case "$BOARD" in
     p105) BOARD_MODEL="iPad2,5"; BOARD_DESC="iPad mini 1 (iPad2,5)"
           BOARD_FW="$ROOT/build/firmware"; BOARD_KEEP="$ROOT/build/keep"
           BOARD_CONFIG_EXTRA=""; BOARD_LOADER_FLAGS="" ;;
+    p107) BOARD_MODEL="iPad2,7"; BOARD_DESC="iPad mini 1 cellular (iPad2,7)"
+          # same layout as the p105: only the device tree and Apple's files differ
+          BOARD_FW="$ROOT/build/firmware"; BOARD_KEEP="$ROOT/build/keep"
+          BOARD_CONFIG_EXTRA=""; BOARD_LOADER_FLAGS="" ;;
     k93)  BOARD_MODEL="iPad2,1"; BOARD_DESC="iPad 2 Wi-Fi (iPad2,1)"
           BOARD_FW="$ROOT/build/k93/firmware"; BOARD_KEEP="$ROOT/build/k93/keep"
           BOARD_CONFIG_EXTRA="config/k93ap.config"
           # landscape 1024x768 scanout; the stack below the kernel at
           # 0x80008000, not inside it (docs/k93-bringup.md)
           BOARD_LOADER_FLAGS="-DBOARD_K93 -DFB_TEXT_W=1024 -DFB_TEXT_H=768 -DFB_TEXT_STRIDE=4096 -DBOOT_STACK_TOP=0x80007000" ;;
-    *) printf 'error: unknown BOARD=%s (p105 or k93)\n' "$BOARD" >&2; exit 1 ;;
+    *) printf 'error: unknown BOARD=%s (p105, p107 or k93)\n' "$BOARD" >&2; exit 1 ;;
 esac
 export BOARD BOARD_MODEL BOARD_FW BOARD_KEEP
 
@@ -157,6 +161,10 @@ DOCKER_EXTRA=()
 # the URL is Apple's own, nothing here redistributes the firmware.
 IPSW_NAME="iPad2,5_8.4.1_12H321_Restore.ipsw"
 IPSW_URL="https://secure-appldnld.apple.com/ios8.4.1/031-31249-20150812-75235CC6-3C8F-11E5-848D-BE1A3A53DB92/$IPSW_NAME"
+if [ "$BOARD" = p107 ]; then
+    IPSW_NAME="iPad2,7_8.4.1_12H321_Restore.ipsw"
+    IPSW_URL="https://secure-appldnld.apple.com/ios8.4.1/031-30932-20150812-7516F936-3C8F-11E5-849C-911A3A53DB92/$IPSW_NAME"
+fi
 
 # IPSW= wins, and a wrong IPSW= is an error rather than a quiet fallback.
 # Otherwise devices/a5 and the repository's top are searched under both
@@ -218,7 +226,7 @@ cmd_firmware() {
 
     say "IPSW: $IPSW_PATH"
     DOCKER_EXTRA=(-v "$IPSW_PATH":/ipsw.ipsw:ro)
-    in_docker "IPSW=/ipsw.ipsw bash scripts/build-firmware.sh"
+    in_docker "PLAT=$BOARD IPSW=/ipsw.ipsw bash scripts/build-firmware.sh"
     DOCKER_EXTRA=()
 }
 
@@ -346,8 +354,8 @@ install_disk() {
 # swap the device tree in output/zImage-dtb (scripts/nand-dtb.sh).
 nand_dtb() {
     # the iPad mini's NAND install alone: p105ap-nand-rw.dts is the mini's tree
-    [ "$BOARD" = p105 ] && [ "$(install_disk)" = nand ] || return 0
-    in_docker "bash scripts/nand-dtb.sh" | sed 's/^/    /' || fail "the NAND device tree did not build"
+    { [ "$BOARD" = p105 ] || [ "$BOARD" = p107 ]; } && [ "$(install_disk)" = nand ] || return 0
+    in_docker "BOARD=$BOARD bash scripts/nand-dtb.sh" | sed 's/^/    /' || fail "the NAND device tree did not build"
 }
 
 install_conf() {   # KEY QUESTION -> y|n, asked once
@@ -771,7 +779,19 @@ build_prebuilt() {
     say "the kernel: prebuilt $v (./cascadia a5 kernel and rootfs build one here instead)"
     mkdir -p "$ROOT/output"
     cp "$PREBUILT/linux-boot.bin" "$PREBUILT/zImage-dtb" "$ROOT/output/"
-    if [ "$(install_disk)" = nand ]; then
+    if [ "$BOARD" = p107 ]; then
+        # the release carries the iPad2,5's device tree: swap in the iPad2,7's
+        # (RAM/NFS boot only; no NAND install for this board yet)
+        if [ "$(install_disk)" = nand ] && [ -f "$PREBUILT/nand-zImage-dtb" ]; then
+            say "the iPad2,7's NAND device tree"
+            cp "$PREBUILT/nand-linux-boot.bin" "$ROOT/output/linux-boot.bin"
+            cp "$PREBUILT/nand-zImage-dtb" "$ROOT/output/zImage-dtb"
+            in_docker "BOARD=p107 bash scripts/nand-dtb.sh && bash build-bundle.sh 2>&1 | tail -3"
+        else
+            say "the iPad2,7's device tree"
+            in_docker "bash scripts/p107-dtb.sh && bash build-bundle.sh 2>&1 | tail -3"
+        fi
+    elif [ "$(install_disk)" = nand ]; then
         say "the NAND install's kernel"
         if [ -f "$PREBUILT/nand-zImage-dtb" ]; then
             cp "$PREBUILT/nand-linux-boot.bin" "$ROOT/output/linux-boot.bin"
@@ -823,7 +843,7 @@ cmd_build() {
     # The prebuilt release is the iPad mini's: its zImage-dtb carries the
     # mini's tree and its kernel lacks config/k93ap.config.  The iPad 2
     # builds its kernel here.
-    if [ "$BOARD" = p105 ] && have_prebuilt && { [ "${PREBUILT_KERNEL:-}" = 1 ] || [ ! -f "$ROOT/build/linux/Makefile" ]; }; then
+    if { [ "$BOARD" = p105 ] || [ "$BOARD" = p107 ]; } && have_prebuilt && { [ "${PREBUILT_KERNEL:-}" = 1 ] || [ ! -f "$ROOT/build/linux/Makefile" ]; }; then
         build_prebuilt; return
     fi
     say "board: $BOARD_DESC"
@@ -1022,6 +1042,8 @@ cmd_gpu() {
         cmd_firmware
     fi
     DOCKER_EXTRA=()
+    # the iPad2,7's kernelcache has the GPU driver 0x6000 further on than the iPad2,5's
+    [ "$BOARD" = p107 ] && : "${RT_KEXT_SLIDE:=0x6000}"
     [ -n "${RT_KEXT_SLIDE:-}" ] && DOCKER_EXTRA+=(-e "RT_KEXT_SLIDE=$RT_KEXT_SLIDE")
     if [ -n "${KC841:-}" ]; then
         [ -f "$KC841" ] || fail "KC841=$KC841: no such file"

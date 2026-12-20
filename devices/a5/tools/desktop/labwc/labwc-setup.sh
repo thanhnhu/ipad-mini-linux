@@ -201,7 +201,7 @@ END
 
 cat > /etc/xdg/waybar-cascadia/style.css <<'END'
 * {
-    font-family: "DejaVu Sans", "Font Awesome 6 Free";
+    font-family: "DejaVu Sans", "Font Awesome 7 Free", "Font Awesome 6 Free";
     font-size: 15px;
     min-height: 0;
     border: none;

@@ -4,6 +4,7 @@
 #
 #   ./cascadia a5 <command> ...     iPad mini 1 (iPad2,5 / p105ap, A5)
 #   ./cascadia k93 <command> ...    iPad 2 Wi-Fi (iPad2,1 / k93ap, A5) -- experimental
+#   ./cascadia p107 <command> ...   iPad mini 1 cellular (iPad2,7 / p107ap, A5) -- experimental port
 #   ./cascadia a10 <command> ...    iPad 7 (iPad7,11 / iPad7,12, j171ap / j172ap, A10)
 #   ./cascadia a12 <command> ...    iPhone XR (iPhone11,8 / n841ap, A12)
 #   ./cascadia a13 <command> ...    iPhone 11 (iPhone12,1 / n104ap, A13)
@@ -27,6 +28,7 @@ soc() {
     case "$1" in
         a5|A5|ipad-mini1|ipad-mini|p105|p105ap|iPad2,5) echo a5 ;;
         k93|K93|k93ap|K93AP|ipad2|ipad-2|iPad2,1)        echo k93 ;;
+        p107|P107|p107ap|P107AP|iPad2,7|ipad-mini1-cellular)  echo p107 ;;
         a10|A10|ipad7|ipad-7|j171|j171ap|j172|j172ap|iPad7,11|iPad7,12) echo a10 ;;
         a12|A12|iphone-xr|iphonexr|n841|n841ap|iPhone11,8) echo a12 ;;
         a13|A13|iphone11|n104|n104ap|iPhone12,1)        echo a13 ;;
@@ -38,6 +40,7 @@ name() {
     case "$1" in
         a5)  echo "iPad mini 1 (A5)" ;;
         k93) echo "iPad 2 Wi-Fi (A5)" ;;
+        p107) echo "iPad mini 1 cellular (A5)" ;;
         a10) echo "iPad 7 (A10)" ;;
         a12) echo "iPhone XR (A12)" ;;
         a13) echo "iPhone 11 (A13)" ;;
@@ -79,6 +82,7 @@ run() {
     case "$d" in
         a5)  export CASCADIA_BOARD=p105; d=a5 ;;
         k93) export CASCADIA_BOARD=k93;  d=a5 ;;
+        p107) export CASCADIA_BOARD=p107; d=a5 ;;
     esac
     exec bash "$REPO/devices/$d/cascadia" "$@"
 }

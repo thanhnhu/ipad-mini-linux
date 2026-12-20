@@ -63,14 +63,14 @@ struct dump_seg {
 #define MAX_SEGS 16
 
 struct device {
-	struct dump_seg seg[2][2][MAX_SEGS];	/* MLC-row files */
-	unsigned int nseg[2][2];
-	struct dump_seg slc[2][2][MAX_SEGS];	/* SLC-row files (dir/slc), if any */
-	unsigned int nslc[2][2];
-	struct block_overlay *ov[SFTL_BANKS][SFTL_MAX_BLOCKS];
+	struct dump_seg seg[2][4][MAX_SEGS];	/* MLC-row files */
+	unsigned int nseg[2][4];
+	struct dump_seg slc[2][4][MAX_SEGS];	/* SLC-row files (dir/slc), if any */
+	unsigned int nslc[2][4];
+	struct block_overlay *ov[SFTL_MAX_BANKS][SFTL_MAX_BLOCKS];
 	unsigned long reads, progs, erases, pages_gapped;
 	bool writes_enabled;
-	const u16 *usage[SFTL_BANKS];	/* for the write gate */
+	const u16 *usage[SFTL_MAX_BANKS];	/* for the write gate */
 
 	/* Fault injection (--faults): -1 = off. */
 	long fail_prog_nth;		/* the Nth page program from now fails */
@@ -293,8 +293,8 @@ static const struct sftl_ops dev_ops = {
 };
 
 /* Every bus{B}-cau{C}.b{FIRST}.bin (+ .st) in dir; pages per block from the size. */
-static int dev_scan(const char *dir, struct dump_seg segs[2][2][MAX_SEGS],
-		    unsigned int nseg[2][2], unsigned int pages)
+static int dev_scan(const char *dir, struct dump_seg segs[2][4][MAX_SEGS],
+		    unsigned int nseg[2][4], unsigned int pages)
 {
 	DIR *dd = opendir(dir);
 	struct dirent *e;
@@ -309,7 +309,7 @@ static int dev_scan(const char *dir, struct dump_seg segs[2][2][MAX_SEGS],
 		off_t len;
 
 		if (sscanf(e->d_name, "bus%u-cau%u.b%u.bi%1s", &b, &c, &first, tail) != 4 ||
-		    strcmp(tail, "n") || b > 1 || c > 1 || nseg[b][c] == MAX_SEGS ||
+		    strcmp(tail, "n") || b > 1 || c > 3 || nseg[b][c] == MAX_SEGS ||
 		    strlen(e->d_name) < 4 || strcmp(e->d_name + strlen(e->d_name) - 4, ".bin"))
 			continue;
 		sg = &segs[b][c][nseg[b][c]++];
@@ -347,7 +347,7 @@ static int dev_open(struct device *d, const char *dir)
 	snprintf(path, sizeof(path), "%s/slc", dir);
 	dev_scan(path, d->slc, d->nslc, SFTL_SLC_PAGES);	/* optional */
 	for (b = 0; b < 2; b++)
-		for (c = 0; c < 2; c++) {
+		for (c = 0; c < (int)SFTL_BANKS / 2; c++) {
 			unsigned int i, have = 0;
 
 			for (i = 0; i < d->nseg[b][c]; i++)
@@ -369,11 +369,11 @@ static u8 *page_of(u8 *pages, u32 i)
 }
 
 /* Expand a tree image into a normalised (vba, span) list. */
-static u32 tree_flatten(const u8 *img, u32 *vba, u32 *span)
+static u32 tree_flatten(const u8 *img, u32 ntree, u32 *vba, u32 *span)
 {
 	u32 n = 0, t, r;
 
-	for (t = 0; t < SFTL_TREE_PAD; t++) {
+	for (t = 0; t < ntree; t++) {
 		const u8 *p = img + t * SFTL_LBA_SIZE;
 
 		if (sftl_get32(p + 4) != 0xfffffff0u)
@@ -398,11 +398,11 @@ static u32 tree_flatten(const u8 *img, u32 *vba, u32 *span)
 }
 
 /* iOS's own tree splits some runs; trees compare after normalising. */
-static int compare_trees(const u8 *a, const u8 *b)
+static int compare_trees(const u8 *a, const u8 *b, u32 ntree)
 {
 	static u32 va[20000], sa[20000], vb[20000], sb[20000];
-	u32 na = tree_flatten(a, va, sa);
-	u32 nb = tree_flatten(b, vb, sb);
+	u32 na = tree_flatten(a, ntree, va, sa);
+	u32 nb = tree_flatten(b, ntree, vb, sb);
 	u32 i;
 
 	if (na != nb) {
@@ -430,7 +430,8 @@ static void golden_context(struct sftl *fs)
 	u8 *ours = malloc(SFTL_CTX_MAX_PAGES * (SFTL_PAGE_SIZE + SFTL_META_PAGE));
 	u8 *ours_meta = ours + SFTL_CTX_MAX_PAGES * SFTL_PAGE_SIZE;
 	/* the length Linux writes: the fixed part and the padded tree */
-	const u32 want = SFTL_CTX_TREE_VBA + SFTL_TREE_PAD, pages = want / SFTL_LBAS_PER_PAGE;
+	const u32 want = SFTL_CTX_TREE_VBA + sftl_ctx_tree_lbas(fs->tree_used),
+		  pages = want / SFTL_LBAS_PER_PAGE;
 	u8 *media = malloc(pages * SFTL_PAGE_SIZE);
 	u32 nlbas = 0;
 	u8 meta[SFTL_META_PAGE];
@@ -449,9 +450,9 @@ static void golden_context(struct sftl *fs)
 	}
 	for (i = 0; i < pages; i++) {
 		u8 st;
-		u32 bank = fs->shape[sb].bank[i % 4];
+		u32 bank = fs->shape[sb].bank[i % SFTL_BANKS];
 
-		assert(!fs->ops->read_page(fs->hw, bank, sb, i / 4, false,
+		assert(!fs->ops->read_page(fs->hw, bank, sb, i / SFTL_BANKS, false,
 					   media + i * SFTL_PAGE_SIZE, meta, &st));
 		if (st != SFTL_ST_OK)
 			printf("  page %u status %02x\n", i, st);
@@ -484,7 +485,8 @@ static void golden_context(struct sftl *fs)
 	bad_reads = !!memcmp(media + o_reads * SFTL_LBA_SIZE, ours + o_reads * SFTL_LBA_SIZE,
 			     4 * SFTL_NUM_SB);
 	bad_tree = compare_trees(media + SFTL_CTX_TREE_VBA * SFTL_LBA_SIZE,
-				 ours + SFTL_CTX_TREE_VBA * SFTL_LBA_SIZE);
+				 ours + SFTL_CTX_TREE_VBA * SFTL_LBA_SIZE,
+				 sftl_ctx_tree_lbas(fs->tree_used));
 	CHECK(!bad_meta, "golden context metadata identical (%u pages)", pages);
 	CHECK(!bad_base, "golden context base section identical");
 	CHECK(!bad_sbarr, "golden SB array identical");
@@ -505,8 +507,9 @@ static void golden_btoc_and_stats(struct sftl *fs, int *closed_out)
 	int btoc_ok = 0, btoc_bad = 0, useq_bad = 0, short_sb = 0, valid_bad = 0;
 	int user_diff_sbs = 0, user_diff_ents = 0, nb_choice_diff = 0, multi_pad = 0;
 	long deletes = 0, pads = 0;
-	static u8 img[2 * SFTL_PAGE_SIZE], rebuilt[2 * SFTL_PAGE_SIZE];
-	static struct sftl_btoc_entry ent[2048];
+	static u8 img[SFTL_MAX_BTOC_PAGES * SFTL_PAGE_SIZE],
+		  rebuilt[SFTL_MAX_BTOC_PAGES * SFTL_PAGE_SIZE];
+	static struct sftl_btoc_entry ent[SFTL_MAX_BTOC_PAGES * 1024];
 	u8 data[SFTL_PAGE_SIZE], meta[SFTL_META_PAGE];
 
 	for (sb = 0; sb < SFTL_NUM_SB; sb++) {
@@ -521,7 +524,7 @@ static void golden_btoc_and_stats(struct sftl *fs, int *closed_out)
 		else if (last[1] == 16) flag16++;
 		else if (last[1] == 9) flag9++;
 		else flag_other++;
-		assert(!sftl_read_btoc(fs, sb, &nb, img));
+		assert(!sftl_read_btoc(fs, sb, &nb, img, SFTL_MAX_BTOC_PAGES * 4));
 
 		{
 			u64 first = sftl_get48(last + 2);
@@ -703,7 +706,8 @@ static void lwvm_check(struct sftl *fs)
 	CHECK(lv.nparts == 2 && lv.part[0].start == 24576 && lv.part[0].end == 2224152576ull,
 	      "System %llu..%llu (%u parts)", (unsigned long long)lv.part[0].start,
 	      (unsigned long long)lv.part[0].end, lv.nparts);
-	CHECK(lv.part[1].end == 15854493696ull, "Data ends %llu",
+	CHECK(reference ? lv.part[1].end == 15854493696ull :
+	      lv.part[1].end <= (u64)fs->reported_lbas * SFTL_LBA_SIZE, "Data ends %llu",
 	      (unsigned long long)lv.part[1].end);
 	for (i = 0; i < lv.nparts; i++) {
 		u32 lba;
@@ -785,7 +789,7 @@ static void vfl_count_tests(struct device *d)
 	int ret;
 
 	printf("== superblock count from the VFL header\n");
-	assert(!sftl_geo_select(1064, 256, 128));
+	assert(!sftl_geo_select(1064, 256, 128, 4));
 	CHECK(SFTL_TREE_LBAS == 16 && SFTL_TREE_PAD == 32 && sftl_ctx_tree_lbas(7) == 32 &&
 	      sftl_ctx_tree_lbas(33) == 48,
 	      "040472P_HYNIX_B_: the reader takes a 16-LBA tree, the writer pads to 32");
@@ -797,10 +801,10 @@ static void vfl_count_tests(struct device *d)
 	CHECK(sftl_geo_set_num_sb(1063) == -EINVAL && SFTL_NUM_SB == 500,
 	      "1063 SBs refused (the VFL blocks are 1062, 1063), count kept");
 	CHECK(sftl_geo_set_num_sb(0) == -EINVAL, "0 SBs refused");
-	assert(!sftl_geo_select(2088, 128, 64));
+	assert(!sftl_geo_select(2088, 128, 64, 4));
 	CHECK(SFTL_CTX_TREE_VBA == 32 && !sftl_geo_set_num_sb(2070) && SFTL_CTX_TREE_VBA == 32,
 	      "030800P: fixed context of 32 LBAs for 2079 and 2070 SBs");
-	assert(!sftl_geo_select(1056, 256, 128));
+	assert(!sftl_geo_select(1056, 256, 128, 4));
 	CHECK(SFTL_NUM_SB == 1047 && SFTL_CTX_TREE_VBA == 24 && SFTL_TREE_LBAS == 16 &&
 	      SFTL_CTX_LBAS == 40 && sftl_geo.vfl_a == 1054 && sftl_geo.vfl_b == 1055,
 	      "040471P: 1047 SBs, context of 24 + 16 LBAs, VFL blocks 1054/1055 (as on #58's media)");
@@ -1074,6 +1078,62 @@ static void fault_tests(const char *dir)
 	incident_test(dir);
 }
 
+/* The seed of the last write of every LBA writer_tests() wrote; 0 = never. */
+static u8 *last_seed;
+
+static int tracked_write(struct sftl *fs, u32 lba, u32 n, const u8 *src, u8 seed)
+{
+	int ret = sftl_write(fs, lba, n, src);
+
+	if (!ret)
+		memset(last_seed + lba, seed, n);
+	return ret;
+}
+
+/*
+ * Every LBA written reads back as last written; a sample of all the others is
+ * byte for byte what the dump holds, whatever reclaim and compaction moved.
+ */
+static void content_check(struct sftl *fs, const char *dir)
+{
+	struct device *d0 = malloc(sizeof(*d0));
+	struct sftl *fs0;
+	u8 *a = malloc(SFTL_LBA_SIZE), *out = malloc(SFTL_LBA_SIZE);
+	u32 l, written = 0, kept = 0, bad_new = 0, bad_old = 0, moved = 0;
+
+	assert(!dev_open(d0, dir));
+	fs0 = fault_mount(d0);
+	assert(fs0);
+	for (l = 0; l < fs->total_lbas; l++) {
+		if (!last_seed[l])
+			continue;
+		written++;
+		pattern(a, l, last_seed[l]);
+		if (sftl_read_lba(fs, l, out, NULL) || memcmp(a, out, SFTL_LBA_SIZE))
+			bad_new++;
+	}
+	for (l = 0; l < fs->total_lbas; l += 61) {
+		u32 v = sftl_map_get(&fs->map, l), v0 = sftl_map_get(&fs0->map, l);
+
+		if (last_seed[l] || (v == SFTL_UNMAPPED && v0 == SFTL_UNMAPPED))
+			continue;
+		kept++;
+		moved += v != v0;
+		if (v == SFTL_UNMAPPED || v0 == SFTL_UNMAPPED ||
+		    sftl_read_lba(fs, l, out, NULL) || sftl_read_lba(fs0, l, a, NULL) ||
+		    memcmp(a, out, SFTL_LBA_SIZE))
+			bad_old++;
+	}
+	CHECK(!bad_new, "all %u LBAs written read back as last written (%u bad)", written, bad_new);
+	CHECK(!bad_old, "%u sampled LBAs never written equal the dump's, %u of them moved (%u bad)",
+	      kept, moved, bad_old);
+	sftl_exit(fs0);
+	free(fs0);
+	free(d0);
+	free(a);
+	free(out);
+}
+
 static void writer_tests(struct device *d, const char *dir)
 {
 	struct sftl *fs = calloc(1, sizeof(*fs));
@@ -1086,12 +1146,12 @@ static void writer_tests(struct device *d, const char *dir)
 	u32 base_lba = 3500000; /* Far from System/Data use of LBAs */
 	u32 seeds[256];
 
-	(void)dir;
 	(void)lv;
 	(void)linuxp;
 	(void)seeds;
 
 	printf("== writer on overlay\n");
+	last_seed = calloc(SFTL_TOTAL_LBAS, 1);
 	assert(!sftl_init(fs, &dev_ops, d));
 	assert(!sftl_mount(fs));
 	for (i = 0; i < SFTL_BANKS; i++)
@@ -1112,7 +1172,7 @@ static void writer_tests(struct device *d, const char *dir)
 
 		for (j = 0; j < n; j++)
 			pattern(buf + j * SFTL_LBA_SIZE, start + j, 1);
-		ret = sftl_write(fs, start, n, buf);
+		ret = tracked_write(fs, start, n, buf, 1);
 		if (ret) {
 			CHECK(0, "write #%u (%d)", i, ret);
 			return;
@@ -1125,7 +1185,7 @@ static void writer_tests(struct device *d, const char *dir)
 
 		for (j = 0; j < n; j++)
 			pattern(buf + j * SFTL_LBA_SIZE, start + j, 2);
-		ret = sftl_write(fs, start, n, buf);
+		ret = tracked_write(fs, start, n, buf, 2);
 		if (ret) {
 			CHECK(0, "overwrite #%u (%d)", i, ret);
 			return;
@@ -1165,7 +1225,7 @@ static void writer_tests(struct device *d, const char *dir)
 	/* Write a few more, then "crash": no checkpoint. */
 	for (j = 0; j < 40; j++)
 		pattern(buf + j * SFTL_LBA_SIZE, base_lba + 9000 + j, 3);
-	CHECK(!sftl_write(fs, base_lba + 9000, 40, buf), "post-commit write");
+	CHECK(!tracked_write(fs, base_lba + 9000, 40, buf, 3), "post-commit write");
 
 	/* Keep a digest of the map to compare after remount. */
 	u32 *snapshot = malloc(fs->total_lbas * sizeof(u32));
@@ -1206,7 +1266,7 @@ static void writer_tests(struct device *d, const char *dir)
 		for (n = 0; n < 12000 && !ret; n++) {
 			for (s = 0; s < 8; s++)
 				pattern(buf + s * SFTL_LBA_SIZE, lba2 + s, 4);
-			ret = sftl_write(fs, lba2, 8, buf);
+			ret = tracked_write(fs, lba2, 8, buf, 4);
 			written += 8;
 			lba2 += 8;
 			if (lba2 > 3700000)
@@ -1224,7 +1284,7 @@ static void writer_tests(struct device *d, const char *dir)
 
 		for (n = 0; n < 2600 && !ret; n++) {
 			pattern(buf, lba3, 5);
-			ret = sftl_write(fs, lba3, 1, buf);
+			ret = tracked_write(fs, lba3, 1, buf, 5);
 			lba3 += 32;
 		}
 		CHECK(!ret, "fragmenting writes (%d)", ret);
@@ -1238,34 +1298,26 @@ static void writer_tests(struct device *d, const char *dir)
 			CHECK(!ret, "commit with an over-long tree (%d)", ret);
 		}
 	}
-	/* Hash check: all data still read back correctly. */
+	/*
+	 * Reclaim by hand: a dump with many spares never reaches the floor by
+	 * the writes above, and the data already there has to survive moving.
+	 */
 	{
-		int bad = 0;
-		u8 *a = malloc(SFTL_LBA_SIZE), *out = malloc(SFTL_LBA_SIZE);
-		u32 l;
+		unsigned int n, live = 0;
 
-		for (l = 0; l < 3700000; l += 1009) {
-			if (sftl_map_get(&fs->map, l) == SFTL_UNMAPPED)
-				continue;
-			ret = sftl_read_lba(fs, l, out, meta);
-			if (ret) {
-				bad++;
-				continue;
-			}
-			if (l >= base_lba) {
-				int ok = 0;
+		ret = 0;
+		for (n = 0; n < 20 && !ret; n++) {
+			u32 victims[SFTL_MAX_VICTIMS], nv, count;
+			static u32 lbas[SFTL_MAX_VICTIMS * 8192];
 
-				for (j = 1; j <= 5; j++) {
-					pattern(a, l, j);
-					ok |= !memcmp(a, out, SFTL_LBA_SIZE);
-				}
-				if (!ok)
-					bad++;
-			}
+			if (sftl_gc_plan(fs, victims, &nv, lbas, &count))
+				break;
+			live += count;
+			ret = sftl_gc(fs);
 		}
-		CHECK(!bad, "all sampled LBAs readable after reclaim: %d bad", bad);
-		free(a); free(out);
+		CHECK(!ret && n == 20, "%u reclaims by hand, %u live LBAs moved (%d)", n, live, ret);
 	}
+	content_check(fs, dir);
 
 	/* Remount again and confirm the whole state survives. */
 	{
@@ -1437,14 +1489,14 @@ int main(int argc, char **argv)
 	if (argc > 2 && !strcmp(argv[2], "--write"))
 		do_write = true;
 	{
-		unsigned int gb = 1064, gm = 256, gs = 128;
-		const char *g = getenv("NANDTEST_GEO");	/* blocks,mlc,slc */
+		unsigned int gb = 1064, gm = 256, gs = 128, gn = 4;
+		const char *g = getenv("NANDTEST_GEO");	/* blocks,mlc,slc[,banks] */
 
-		if (g && sscanf(g, "%u,%u,%u", &gb, &gm, &gs) != 3) {
-			fprintf(stderr, "NANDTEST_GEO=blocks,mlc_pages,slc_pages\n");
+		if (g && sscanf(g, "%u,%u,%u,%u", &gb, &gm, &gs, &gn) < 3) {
+			fprintf(stderr, "NANDTEST_GEO=blocks,mlc_pages,slc_pages[,banks]\n");
 			return 2;
 		}
-		if (sftl_geo_select(gb, gm, gs)) {
+		if (sftl_geo_select(gb, gm, gs, gn)) {
 			fprintf(stderr, "no FTL profile for %u x %u (SLC %u)\n", gb, gm, gs);
 			return 2;
 		}
@@ -1501,7 +1553,7 @@ int main(int argc, char **argv)
 			assert(!sftl_init(w, &dev_ops, d) && !sftl_mount(w));
 			/* the device keeps its own copy: w is freed before recover_run erases */
 			for (i = 0; i < SFTL_BANKS; i++) {
-				static u16 own[SFTL_BANKS][4096];
+				static u16 own[SFTL_MAX_BANKS][4096];
 
 				memcpy(own[i], w->usage[i], SFTL_BLOCKS * sizeof(u16));
 				d->usage[i] = own[i];
@@ -1601,7 +1653,7 @@ int main(int argc, char **argv)
 			aw.to = to;
 
 			assert(!sftl_init(h, &dev_ops, d) && !sftl_mount(h) && !sftl_writer_start(h, 1));
-			assert(!sftl_write(h, 4095, 1, to));
+			assert(!sftl_write(h, SFTL_LBAS_PER_SB - 1, 1, to));
 			h->wr->dirty = true;
 			assert(!sftl_checkpoint(h));
 			sftl_writer_stop(h);
@@ -1691,9 +1743,9 @@ int main(int argc, char **argv)
 	      "live VFL block %u", fs->vfl_block);
 	if (reference)
 		CHECK(fs->vfl_log_pages == 59, "%u log pages (want 59)", fs->vfl_log_pages);
-	CHECK(fs->reported_lbas == 3906250, "reported LBAs %u", fs->reported_lbas);
+	CHECK(fs->reported_lbas == sftl_geo.total_lbas - 16, "reported LBAs %u", fs->reported_lbas);
 	if (reference) {
-		static const u32 want[SFTL_BANKS] = { 1053, 1053, 1051, 1054 };
+		static const u32 want[SFTL_MAX_BANKS] = { 1053, 1053, 1051, 1054 };
 		u32 b, n;
 
 		for (b = 0; b < SFTL_BANKS; b++) {
@@ -1724,7 +1776,7 @@ int main(int argc, char **argv)
 	} else {
 		printf("  context sb %u weave %llu, ctx LBAs %u\n", fs->ctx_sb,
 		       (unsigned long long)fs->ctx_weave, fs->ctx_lbas);
-		CHECK(fs->total_lbas == 3906266, "tree: %u runs over %u LBAs, %u used, %u mapped",
+		CHECK(fs->total_lbas == sftl_geo.total_lbas, "tree: %u runs over %u LBAs, %u used, %u mapped",
 		      fs->tree_runs, fs->total_lbas, fs->tree_used, fs->mapped_before);
 	}
 
@@ -1734,7 +1786,7 @@ int main(int argc, char **argv)
 	golden_context(fs);
 
 	if (!reference)
-		printf("  hidden LBA 3906265 at %#x before replay\n", sftl_map_get(&fs->map, 3906265));
+		printf("  last LBA at %#x before replay\n", sftl_map_get(&fs->map, fs->total_lbas - 1));
 	else if (sftl_map_get(&fs->map, 3906265) != 0x9157b)
 		CHECK(0, "hidden LBA at %#x (want 0x9157b)", sftl_map_get(&fs->map, 3906265));
 	else
@@ -1758,7 +1810,7 @@ int main(int argc, char **argv)
 			      sftl_map_get(&fs->map, 3906265));
 		} else {
 			printf("  mapped after replay: %u, hidden LBA at %#x\n", m,
-			       sftl_map_get(&fs->map, 3906265));
+			       sftl_map_get(&fs->map, fs->total_lbas - 1));
 		}
 	}
 

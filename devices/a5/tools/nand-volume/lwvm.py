@@ -20,11 +20,20 @@ import uuid
 import zlib
 
 BLOCK = 4096
-CHUNK = 16 << 20
-MEDIA = 16000000000
-NCHUNKS = MEDIA // CHUNK                      # 953 on the media
 LOW = 0x4000 + 2 * BLOCK                      # lowest partition start
-BOUND = LOW + (NCHUNKS - 8) * CHUNK           # 15854493696, highest end
+# A chunk is one superblock of the FTL: 16 MiB on 4 banks, 32 MiB on 8.
+CHUNKS = {16000000000: 16 << 20, 32000000000: 32 << 20}
+
+
+def set_media(size):
+    """The geometry that follows from a header's media size."""
+    global MEDIA, CHUNK, NCHUNKS, BOUND
+    MEDIA, CHUNK = size, CHUNKS[size]
+    NCHUNKS = MEDIA // CHUNK                  # 953 on both
+    BOUND = LOW + (NCHUNKS - 8) * CHUNK       # highest end: 15854493696, 31708962816
+
+
+set_media(16000000000)
 MAGIC = bytes.fromhex('6a9088cf8afd630ae351e24887e0b98b')
 HFS_TYPE = bytes.fromhex('48465300000011aaaa1100306543ecac')
 LINUX_TYPE = bytes.fromhex('0fc63daf848347728e793d69d8477de4')
@@ -67,8 +76,10 @@ class Header:
             raise LwvmError('no LwVM magic')
         self.media_guid = raw[16:32]
         self.media_size, self.count, self.crc = struct.unpack_from('<QII', raw, 0x20)
-        if self.media_size != MEDIA:
-            raise LwvmError('media size %d, expected %d' % (self.media_size, MEDIA))
+        if self.media_size not in CHUNKS:
+            raise LwvmError('media size %d, expected one of %s'
+                            % (self.media_size, ', '.join(map(str, sorted(CHUNKS)))))
+        set_media(self.media_size)
         if self.count > 8:
             raise LwvmError('%d partitions' % self.count)
         self.parts = [Part(raw[ENTRIES + 128 * i:ENTRIES + 128 * (i + 1)]) for i in range(self.count)]
@@ -140,7 +151,8 @@ def ios_check(raw, fixcrc=False):
     """(CRC check, validator, log lines) from iOS's code, both results signed."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import lwvm_validate
-    c, v, msgs = lwvm_validate.check(raw, fixcrc=fixcrc)
+    media = struct.unpack_from('<Q', raw, 0x20)[0]
+    c, v, msgs = lwvm_validate.check(raw, media_size=media if media in CHUNKS else MEDIA, fixcrc=fixcrc)
     signed = lambda x: x - (1 << 32) if x >= 0x80000000 else x
     return signed(c), signed(v), msgs
 

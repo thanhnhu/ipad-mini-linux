@@ -9,6 +9,9 @@ repository's top as `./cascadia a5 …`.
 
 **Start here: [docs/QUICKSTART.md](docs/QUICKSTART.md).**
 
+The cellular iPad mini 1 (iPad2,7 / p107ap, `./cascadia p107 …`) is a second board in this tree: see
+[README-p107ap.md](../../README-p107ap.md) ([tiếng Việt](../../README-p107ap.vi.md)).
+
 > **Status: Phases 1 to 3 complete.** Linux boots on both cores, takes
 > interrupts, keeps time, gives you a shell and a network over the Lightning
 > cable, takes multi-touch, brings up Wi-Fi, runs a Wayland desktop (labwc)

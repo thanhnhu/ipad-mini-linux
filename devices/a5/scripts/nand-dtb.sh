@@ -11,10 +11,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 Z=output/zImage-dtb
-DTB=dtb/p105ap-nand.dtb
+BOARD="${BOARD:-p105}"
+DTB=dtb/${BOARD}ap-nand.dtb
 mkdir -p dtb
 rm -f "$DTB"
-dtc -q -I dts -O dtb -i dts dts/p105ap-nand-rw.dts -o "$DTB"
+dtc -q -I dts -O dtb -i dts dts/${BOARD}ap-nand-rw.dts -o "$DTB"
 args=$(fdtget "$DTB" /chosen bootargs)
 args=$(python3 - "$args" <<'PY'
 import sys

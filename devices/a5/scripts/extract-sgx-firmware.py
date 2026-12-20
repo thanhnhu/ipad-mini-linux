@@ -61,6 +61,8 @@ ROOT = os.path.dirname(HERE)
 BOARDS = {
     "p105": ("kernelcache.release.p105", "ada137bf6aa705925d8ac5ada6025c11",
              "0155c713f32ee5fb9f18187e0b87d19ef38b9e56af121821264163627f894b05"),
+    "p107": ("kernelcache.release.p107", "505d5717132faa13c35daac2d76d2d19",
+             "8c53d8a9c6358a7ae89a207bdd0e02538be3eccf6f32925ea81a61e9d28d4859"),
     "k93": ("kernelcache.release.k93", "38d12734c845d1dcdb84846caf619da7",
             "6dea51edc4c6f6c205e25ca1d9af5b9ee7167ed5685a937ad892e7fcbfb3e615"),
 }

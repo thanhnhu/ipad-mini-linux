@@ -163,7 +163,7 @@ nand_install_volume() {   # SIZE_GIB ROOT_TAR
 nand_install_ios() {
     local ipsw out="$ROOT/build/pcless/out"
     ipsw=$(find_ipsw) || fail "no IPSW (step 4)"
-    python3 "$ROOT/scripts/make-pcless.py" --ipsw "$ipsw" --bundle "$ROOT/output/staging-bundle.bin" \
+    python3 "$ROOT/scripts/make-pcless.py" --board "${BOARD:-p105}" --ipsw "$ipsw" --bundle "$ROOT/output/staging-bundle.bin" \
         --devicetree "$ROOT/build/firmware/DeviceTree.dec" --out "$out" | sed 's/^/    /' \
         || fail "the boot files did not build (above)"
     # the app: given (DECK=, a release's), built here (a Mac with Xcode, ldid

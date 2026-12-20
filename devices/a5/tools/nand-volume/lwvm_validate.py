@@ -8,9 +8,11 @@ from unicorn import Uc,UC_ARCH_ARM,UC_MODE_THUMB,UC_HOOK_CODE
 from unicorn.arm_const import *
 KC=os.environ.get('CASCADIA_KC') or os.path.join(os.path.dirname(os.path.abspath(__file__)),'../../build/firmware/kernelcache.12H321.macho')
 b=open(KC,'rb').read()
-assert hashlib.sha256(b).hexdigest().startswith('db1ddc83')
-INIT,CRC,VAL=0x80a9eb60,0x80a9eebc,0x80a9ef80
-UUIDCMP,CRC32,LOG=0x80aa7b4c,0x80aa7aac,0x80aa7abc
+# The 12H321 kernelcaches, by board family: how far the LwVM code sits from where
+# it does in the first one (iPad2,5/p105); the second is iPad2,7/p107's.
+SHIFT={'db1ddc83':0,'2ccc3d6f':0x6000}[hashlib.sha256(b).hexdigest()[:8]]
+INIT,CRC,VAL=(a+SHIFT for a in (0x80a9eb60,0x80a9eebc,0x80a9ef80))
+UUIDCMP,CRC32,LOG=(a+SHIFT for a in (0x80aa7b4c,0x80aa7aac,0x80aa7abc))
 u=Uc(UC_ARCH_ARM,UC_MODE_THUMB)
 u.mem_map(0x80000000,0x1000000)
 n=struct.unpack_from('<I',b,16)[0];o=28

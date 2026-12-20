@@ -790,12 +790,18 @@ static int ppn_bringup(struct apple_ppn *p)
 	/*
 	 * Writable: the reference package, or a package whose FTL layout has
 	 * been read off its own media and checked offline (030800P, 2088 x 128:
-	 * spec dump 2026-11-21, nand-offline read/write/fault/LwVM tests).
+	 * spec dump 2026-11-21, nand-offline read/write/fault/LwVM tests; the
+	 * 4-CAU 040471P_SNDSK_19 of a 32 GB iPad2,7, full dump 2026-12-21).  The
+	 * 2-CAU package of that name has not been written to: read-only.
 	 */
 	p->geo.supported = p->geo.reference ||
 		(!memcmp(fw, "030800P\0\0\0\0\0\0\0\0\0", 16) && p->geo.blocks == 2088 &&
 		 p->geo.mlc_pages == 128 && p->geo.slc_pages == 64 && p->geo.page_bits == 7 &&
-		 p->geo.block_bits == 12 && p->geo.cau_bits == 1);
+		 p->geo.block_bits == 12 && p->geo.cau_bits == 1) ||
+		(!memcmp(fw, "040471P_SNDSK_19", 16) && p->geo.caus == 4 &&
+		 p->geo.blocks == 1056 && p->geo.mlc_pages == 256 &&
+		 p->geo.slc_pages == 128 && p->geo.page_bits == 8 &&
+		 p->geo.block_bits == 11 && p->geo.cau_bits == 4);
 	if (!p->geo.supported && allow_write) {
 		dev_err(p->dev, "package %16pE is not a supported one: refusing allow_write\n", fw);
 		ret = -ENODEV;

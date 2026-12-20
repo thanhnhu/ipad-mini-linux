@@ -1,0 +1,63 @@
+name: p107ap (iPad2,7) checks
+
+# Two jobs.  "checks" needs nothing of Apple's and runs on every push to this
+# branch.  "firmware" downloads Apple's iPad2,7 IPSW (about 1.5 GB) and derives the
+# boot chain from it as a check; it only runs when started by hand, and nothing
+# from it is uploaded, because the results are Apple's files (upstream's rule:
+# they are made on your own computer, from your own IPSW, and never published).
+
+on:
+  push:
+    branches: [a5-p107ap-ipad-mini1-cellular]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      firmware:
+        description: "Also derive the boot chain from Apple's IPSW (1.5 GB download, nothing uploaded)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: p107ap-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends device-tree-compiler python3 curl
+      - name: p107ap checks
+        run: bash devices/a5/tools/ci/p107-check.sh
+      - name: Upload the device trees
+        uses: actions/upload-artifact@v4
+        with:
+          name: p107ap-device-trees
+          path: |
+            devices/a5/build/ci/p107ap.dtb
+            devices/a5/build/ci/p107ap-nand-rw.dtb
+          if-no-files-found: error
+
+  firmware:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.firmware }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apple's iPad2,7 8.4.1 (12H321) IPSW
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 -o "$RUNNER_TEMP/ipad27.ipsw" \
+            "https://secure-appldnld.apple.com/ios8.4.1/031-30932-20150812-7516F936-3C8F-11E5-849C-911A3A53DB92/iPad2,7_8.4.1_12H321_Restore.ipsw"
+          echo "feff67c4e3e759ac0a2880cd6a5e3568e8ebee7c  $RUNNER_TEMP/ipad27.ipsw" | sha1sum -c -
+      - name: Derive the boot chain (nothing is uploaded)
+        run: |
+          set -euo pipefail
+          cd devices/a5
+          BOARD=p107 IPSW="$RUNNER_TEMP/ipad27.ipsw" bash ./cascadia firmware < /dev/null
+          ls -l build/firmware | sed 's/^/  /'

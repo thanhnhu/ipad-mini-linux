@@ -53,6 +53,18 @@ static int __init r4_init(void)
 		result = -ENODEV;
 		return 0;
 	}
+	{
+		struct apple_ppn_geo geo;
+
+		apple_ppn_geometry(ppn, &geo);
+		if (sftl_geo_select(geo.blocks, geo.mlc_pages, geo.slc_pages, geo.caus * 2)) {
+			pr_err("rung4: no FTL profile for %u x %u\n", geo.blocks, geo.mlc_pages);
+			result = -ENODEV;
+			apple_ppn_put(ppn);
+			return 0;
+		}
+		pr_info("rung4: package profile %s\n", sftl_geo.name);
+	}
 	if (!apple_ppn_write_allowed(ppn)) {
 		pr_err("rung4: apple_ppn not loaded with allow_write=1\n");
 		result = -EPERM;

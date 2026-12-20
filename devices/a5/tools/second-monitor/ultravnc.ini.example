@@ -1,0 +1,36 @@
+; UltraVNC server settings for using an iPad running Linux + fbvnc as a second monitor.
+; Windows path: C:\ProgramData\UltraVNC\ultravnc.ini  (make a copy of the old file first)
+;
+; WARNING: AuthRequired=0 lets anyone who can reach port 5900 connect without a
+; password (fbvnc has no password support).  AuthHosts limits that to the iPad's
+; address and InputsEnabled=0 makes it view-only; run the server only while in use.
+;
+; Replace <IPAD_IP> with the iPad's address (give it a fixed lease on the router).
+
+[admin]
+AuthRequired=0
+AuthHosts=-:+<IPAD_IP>:
+primary=1
+secondary=1
+InputsEnabled=0
+LocalInputsDisabled=0
+SocketConnect=1
+HTTPConnect=0
+AutoPortSelect=1
+PortNumber=5900
+AllowLoopback=0
+LoopbackOnly=0
+AllowShutdown=1
+AllowProperties=1
+AllowEditClients=1
+FileTransferEnabled=0
+FTUserImpersonation=0
+BlankMonitorEnabled=0
+RemoveWallpaper=0
+OnlyPollOnEvent=0
+PollFullScreen=1
+TurboMode=0
+
+[UltraVNC]
+passwd=
+passwd2=

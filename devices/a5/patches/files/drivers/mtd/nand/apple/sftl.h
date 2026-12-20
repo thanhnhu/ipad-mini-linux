@@ -27,7 +27,9 @@ typedef uint32_t u32;
 typedef uint64_t u64;
 #endif
 
-#define SFTL_BANKS		4
+/* Banks of the package: bus + 2 * cau; 4 on the 16 GB mini, 8 on the 32 GB SanDisk unit. */
+#define SFTL_MAX_BANKS		8
+#define SFTL_BANKS		(sftl_geo.banks)
 #define SFTL_LBA_SIZE		4096u
 #define SFTL_LBAS_PER_PAGE	4u
 #define SFTL_PAGE_SIZE		16384u
@@ -41,6 +43,8 @@ typedef uint64_t u64;
  *   040472P_HYNIX_B_   1064 blocks x 256 pages, 1055 SBs of 4096 LBAs (the reference)
  *   030800P            2088 blocks x 128 pages, 2079 SBs of 2048 LBAs
  *   040471P_SNDSK_19   1056 blocks x 256 pages, 1047 SBs of 4096 LBAs (read-only)
+ *   040471P_SNDSK_19   the same package with 4 CAUs: 8 banks, one VFL block (1055),
+ *                      1052 SBs of 8192 LBAs, 7812500 LBAs (a 32 GB iPad2,7; read-only)
  *
  * Everything below follows from blocks, pages and the superblock count; the
  * tree minimum and padding and one word of the signature block are as found
@@ -51,12 +55,15 @@ typedef uint64_t u64;
  */
 struct sftl_geo {
 	const char *name;
+	u32 banks;		/* 4, or 8 with 4 CAUs per package */
+	u32 unmapped;		/* the "no mapping" VBA, in memory and in the tree */
 	u32 blocks;		/* per bank */
 	u32 mlc_pages, slc_pages;
 	u32 lbas_per_sb;	/* banks x MLC pages x LBAs per page */
 	u32 num_sb;		/* superblocks 0 .. num_sb-1 (VFL header) */
 	u32 total_lbas;		/* reported + 16 hidden */
 	u32 vfl_a, vfl_b;	/* VFL context blocks of every bank */
+	u32 vfl_n;		/* how many of them: 2, or 1 (vfl_a only) */
 	u32 tree_min;		/* tree LBAs of the smallest context iOS writes: the reader's minimum */
 	u32 tree_pad;		/* tree LBAs the writer pads a context to (iOS reads it) */
 	u32 sig_word12;		/* signature block, u32 at 128 + 4 * 12 */
@@ -66,7 +73,7 @@ struct sftl_geo {
 };
 
 extern struct sftl_geo sftl_geo;
-int sftl_geo_select(u32 blocks, u32 mlc_pages, u32 slc_pages);
+int sftl_geo_select(u32 blocks, u32 mlc_pages, u32 slc_pages, u32 banks);
 int sftl_geo_set_num_sb(u32 num_sb);
 
 /* Upper bounds over the known packages, for arrays sized at build time. */
@@ -95,7 +102,11 @@ int sftl_geo_set_num_sb(u32 num_sb);
 #define SFTL_CTX_MAX_PAGES	((SFTL_MAX_CTX_TREE_VBA + SFTL_TREE_MAX_LBAS) / SFTL_LBAS_PER_PAGE)
 
 /* In-memory and on-media "no mapping" VBA. */
-#define SFTL_UNMAPPED		0x7fffffu
+/*
+ * 0x7fffff up to 4 banks; on 8 banks that is a VBA that exists (sb 1023), and
+ * iOS's own trees use 0xffffff.
+ */
+#define SFTL_UNMAPPED		(sftl_geo.unmapped)
 
 /* LBA tokens in BTOC entries and metadata. */
 #define SFTL_TOKEN_PAD		0xffff0000u
@@ -134,6 +145,12 @@ int sftl_geo_set_num_sb(u32 num_sb);
 #define SFTL_FAIL_MAX		8u	/* failures per session before the writer stops */
 #define SFTL_RESCUE_LBAS	(SFTL_BATCH_PAGES * SFTL_LBAS_PER_PAGE)
 #define SFTL_MAX_CTX		8u
+#define SFTL_MAX_BTOC_PAGES	8u	/* an entry per VBA of a 8192-VBA superblock */
+/*
+ * The most BTOC pages the writer produces: 2 on 4 banks; 3 (12 LBAs) on 8,
+ * the most seen on iOS's own media there.
+ */
+#define SFTL_WR_BTOC_PAGES	(SFTL_BANKS == 8u ? 3u : 2u)
 #define SFTL_REPLAY_LOG		64u
 #define SFTL_PAD_RUN_MAX	16u
 
@@ -177,7 +194,7 @@ struct sftl_useq {
 /* The physical shape of a superblock: the banks that carry it, in order. */
 struct sftl_sb_shape {
 	u8 width;
-	u8 bank[SFTL_BANKS];
+	u8 bank[SFTL_MAX_BANKS];
 };
 
 /* First-VBA facts for one superblock, from the mount-time scan. */
@@ -270,7 +287,7 @@ struct sftl {
 	void *hw;
 
 	/* VFL */
-	u16 *usage[SFTL_BANKS];
+	u16 *usage[SFTL_MAX_BANKS];
 	u32 reported_lbas;
 	u32 vfl_block;
 	u32 vfl_log_pages;
@@ -442,7 +459,7 @@ int sftl_read_page_cached(struct sftl *fs, u32 bank, u32 block, u32 page,
 			  u8 *data, u8 *meta);
 int sftl_recount_valid(struct sftl *fs);
 bool sftl_sb_closed(struct sftl *fs, u32 sb, u8 *last_meta);
-int sftl_read_btoc(struct sftl *fs, u32 sb, u32 *nb, u8 *img);
+int sftl_read_btoc(struct sftl *fs, u32 sb, u32 *nb, u8 *img, u32 max_nb);
 void sftl_summarize_useq(const u8 *btoc, u32 entries, struct sftl_useq *out);
 
 /* sftl_format.c: producing the on-media images (shared by mount tests and writer). */

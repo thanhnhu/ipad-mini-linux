@@ -79,6 +79,11 @@ BOARDS = {
                 GETENV=0x9FF178DC, SAVEENV=0x9FF1C21C, REBOOT=0x9FF1F160),
 }
 
+# iPad2,7: its iBEC differs from the iPad2,5's only in data tables (80 bytes,
+# none in code), so every address above is the same.  The patcher verifies the
+# original bytes at each patch site, so a wrong guess fails loudly.
+BOARDS["p107"] = dict(BOARDS["p105"])
+
 
 def off(va: int) -> int:
     return va - BASE

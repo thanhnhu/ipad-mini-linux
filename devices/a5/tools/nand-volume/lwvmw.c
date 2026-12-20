@@ -6,8 +6,8 @@
  *  1. mount; both header copies must equal the header the plan was made from,
  *     or (an earlier run stopped half way) the backup already holds the plan;
  *     the plan must parse as a valid LwVM header here too;
- *  2. write LBA 4095 (backup), read back; write LBA 0 (primary), read back;
- *     LBAs 1-3 and 4092-4094 unchanged;
+ *  2. write the backup (the last LBA of chunk 0: 4095, or 8191 on 8 banks), read back; write LBA 0 (primary), read back;
+ *     LBAs 1-3 and the three before the backup unchanged;
  *  3. commit (close the frontier, write a context), so iOS never boots on an
  *     open Linux frontier;
  *  4. fresh mount: both copies equal the plan, nothing to replay, and the
@@ -20,9 +20,10 @@
 #include "lwvmw.h"
 
 #define LBA_PRIMARY	0u
-#define LBA_BACKUP	4095u
+#define LBA_BACKUP	(SFTL_LBAS_PER_SB - 1u)
 
-static const u32 neighbours[] = { 1, 2, 3, 4092, 4093, 4094 };
+/* The LBAs beside the two copies. */
+#define NEIGHBOUR(i)	((i) < 3 ? (i) + 1u : LBA_BACKUP - 6u + (i))
 
 static u64 fnv(const u8 *p, u32 n)
 {
@@ -152,7 +153,7 @@ int lwvmw_run(const struct lwvmw_args *a)
 		goto out;
 	}
 	for (i = 0; i < 6; i++) {
-		ret = sftl_read_lba(fs, neighbours[i], p, NULL);
+		ret = sftl_read_lba(fs, NEIGHBOUR(i), p, NULL);
 		if (ret)
 			goto out;
 		near[i] = fnv(p, SFTL_LBA_SIZE);
@@ -177,11 +178,11 @@ int lwvmw_run(const struct lwvmw_args *a)
 			goto out;
 	}
 	for (i = 0; i < 6; i++) {
-		ret = sftl_read_lba(fs, neighbours[i], p, NULL);
+		ret = sftl_read_lba(fs, NEIGHBOUR(i), p, NULL);
 		if (ret)
 			goto out;
 		if (fnv(p, SFTL_LBA_SIZE) != near[i]) {
-			sftl_err("lwvmw: LBA %u changed", neighbours[i]);
+			sftl_err("lwvmw: LBA %u changed", NEIGHBOUR(i));
 			ret = -EIO;
 			goto out;
 		}

@@ -6,7 +6,7 @@
 # only one of them has.
 c=$(tr '\0' '\n' < /proc/device-tree/compatible 2>/dev/null | head -n 1)
 case "$c" in
-    apple,p105ap) echo p105 ;;
+    apple,p105ap|apple,p107ap) echo p105 ;;
     apple,k93ap)  echo k93 ;;
     apple,j1ap)   echo j1 ;;
     *)            echo unknown ;;

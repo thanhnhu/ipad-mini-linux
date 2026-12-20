@@ -1,0 +1,16 @@
+#!/bin/sh
+# yt -- play a YouTube video in a small window: 240p, which this iPad can draw
+# without dropping frames.  Starting takes about half a minute.
+#   yt URL              that video
+#   yt some words       the first search result
+#   yt -5 some words    the first five, one after the other (q: next/quit)
+# Needs: apk add mpv yt-dlp yt-dlp-ejs nodejs
+n=1
+case "$1" in -[0-9]*) n=${1#-}; shift ;; esac
+[ $# -gt 0 ] || { echo "usage: yt URL | yt [-N] search words" >&2; exit 2; }
+case "$1" in http*) what=$1 ;; *) what="ytdl://ytsearch$n:$*" ;; esac
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/tmp/xdg-0} WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-wayland-0}
+echo "Loading (about half a minute)..."
+exec mpv --no-config --vo=wlshm --profile=sw-fast --sws-fast=yes --autofit=426x240 \
+    --ytdl-format='bv*[height<=240][vcodec^=avc1]+ba[ext=m4a]/b[height<=360]' \
+    --ytdl-raw-options=js-runtimes=node "$what"
